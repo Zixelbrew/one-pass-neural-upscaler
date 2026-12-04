@@ -92,7 +92,15 @@ python src/eval.py --ckpt checkpoints/run_last.pt --latency
 python src/make_video.py checkpoints/run_last.pt
 ```
 
-A pretrained checkpoint is included: `checkpoints/run2_last.pt` (30,000 steps).
+A pretrained checkpoint is included: `checkpoints/run2_last.pt` (30,000 steps,
+25 MB).
+
+Verify it matches the results below:
+
+```bash
+sha256sum checkpoints/run2_last.pt
+# 0210743117934fd7bdc6b8985fbe91d32c1872e4bde08e9000d0be27c552a247
+```
 
 On Windows, `run_gen.bat` and `run_train.bat` do steps 2 and 3 on double-click.
 
