@@ -171,6 +171,14 @@ upscaling problem has been studied by NVIDIA, AMD and Intel. What is specific to
 this repository is the implementation: the generator, the pipeline wiring, the
 motion-vector calibration for Blender 5.3, the HDR finding, and the measurements.
 
+## How this was made
+
+Built by Alexander Istomin together with an AI coding assistant (Hermes), which
+wrote most of the implementation. The direction, the architecture and loss
+choices, the hardware and every measurement are his; all code was validated by
+running it end to end. The numbers in this README come from that run, not from
+the assistant's claims.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Generated data is yours; no restrictions.
