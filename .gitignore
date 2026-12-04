@@ -1,0 +1,22 @@
+# data and heavy artifacts are not tracked
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+data/
+logs/
+docs/
+samples/_vid_tmp/
+
+# third-party paper used as reference — not ours to redistribute
+paper.pdf
+
+# scratch
+*.tmp
+_np/
+
+# keep only the final checkpoint in the repo
+checkpoints/*.pt
+!checkpoints/run2_last.pt

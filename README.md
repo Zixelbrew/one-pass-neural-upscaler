@@ -1,0 +1,176 @@
+# One-pass neural upscaler with G-buffer
+
+A small, deterministic, **single-forward-pass** network that turns a cheap noisy
+low-resolution frame plus G-buffer data into a clean, temporally stable
+full-resolution frame. Trained end-to-end on a consumer **RTX 3060 (12 GB)** in
+one night.
+
+![Comparison](samples/compare_sheet.png)
+
+*Each row: model · bicubic upscale of the same noisy input · ground truth.
+Input is 320×180 at 2 samples/pixel with per-frame sub-pixel jitter.*
+
+> **This is not a DLSS killer.** It will not beat DLSS/FSR/XeSS on quality or
+> speed, and it is not meant to. It is an open, modular brick: a reproducible
+> recipe — data generator, model, losses, metrics — that people with more
+> compute can scale up, distill and integrate into engines.
+
+## What it does
+
+```
+  noisy LR frame (320x180, 2 spp, per-frame jitter)
+  + depth + view-normals + albedo + motion vectors
+                    │
+                    ▼
+        [ 15-channel input ] ──► conditioned U-Net (2.15M params) ──► clean 640x360
+                    ▲                        │
+          shared latent ξ (FiLM)             └─ residual over bicubic
+```
+
+- **One pass.** No diffusion, no iteration: latency is flat and predictable.
+- **Deterministic.** Same input → bit-identical output.
+- **ξ-conditioned.** A global latent built from a coarse view of the frame
+  modulates every feature level through FiLM, so per-pixel decisions are made
+  in the context of the whole image instead of independently. This is the idea
+  borrowed from Jeveration-style parallel decisions, applied to restoration
+  rather than generation.
+- **Temporally stable by loss**, not by recurrence: training penalises warped
+  disagreement between consecutive predictions, with a separate term for
+  static regions.
+
+## Results
+
+Six held-out clips (never seen in training), 48 frames each, 640×360 output.
+Baseline is bicubic upscaling of the same noisy input — i.e. what you get for
+free.
+
+| metric | bicubic | **this model** | gain |
+|---|---|---|---|
+| PSNR ↑ | 31.50 | **37.62** | +6.12 dB |
+| SSIM ↑ | 0.868 | **0.955** | +0.087 |
+| LPIPS ↓ | 0.185 | **0.036** | 5.2× better |
+| temporal error ↓ | 0.0371 | **0.0323** | −13% |
+| static flicker ↓ | 0.0278 | **0.0221** | −20% |
+
+The gain is large because the input is genuinely bad: a quarter of the pixel
+count at two samples per pixel. This is not comparable to production upscalers,
+whose inputs are of incomparably higher quality.
+
+Video (model | bicubic | ground truth): [`samples/compare.mp4`](samples/compare.mp4)
+
+### Latency and VRAM
+
+RTX 3060, FP16, batch 1, CUDA events, 60 iterations after warmup:
+
+| output resolution | median | p95 | VRAM |
+|---|---|---|---|
+| 640×360 | 17.3 ms | 18.0 ms | 218 MB |
+| 1280×720 | 65.2 ms | 65.9 ms | 722 MB |
+| 1920×1080 | 145.1 ms | 146.1 ms | 1,567 MB |
+
+**Not real time at 1080p on this GPU** — 7 fps. Most of the time is spent at
+full resolution, where the model is memory-bound rather than compute-bound.
+
+## Quick start
+
+```bash
+# 1. environment (Python 3.12)
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt
+
+# 2. generate data (resumable; ~16 min on a 3060, 24 GB)
+blender.exe -b --factory-startup --python tools/gen_dataset.py -- \
+    --out data/train --clips 60 --frames 48 --res 640x360 --seed 7
+
+# 3. train (~3.5 h on a 3060)
+python src/train.py --tag run --steps 30000 --batch 8 --crop 256 --workers 4
+
+# 4. evaluate (quality + latency + VRAM)
+python src/eval.py --ckpt checkpoints/run_last.pt --latency
+
+# 5. comparison video
+python src/make_video.py checkpoints/run_last.pt
+```
+
+A pretrained checkpoint is included: `checkpoints/run2_last.pt` (30,000 steps).
+
+On Windows, `run_gen.bat` and `run_train.bat` do steps 2 and 3 on double-click.
+
+## Repository layout
+
+```
+tools/gen_dataset.py      Blender 5.3 generator: scenes, passes, EXR -> npz
+tools/monitor_thermal.py  GPU/CPU watchdog (temps, clocks, throttling)
+src/model.py              U-Net + ξ encoder + FiLM
+src/dataset.py            pairs of frames, view-space normals, jitter compensation
+src/train.py              Charbonnier + LPIPS + temporal + flicker + ξ terms
+src/eval.py               PSNR/SSIM/LPIPS/temporal/flicker, latency, VRAM
+src/make_video.py         side-by-side comparison render
+src/preview.py            quick visual sanity check of a generated frame
+PROGRESS.md               engineering log: what broke, why, and the fixes
+```
+
+## Dataset
+
+Generated procedurally in Blender 5.3 (EEVEE); no external assets required.
+
+Per clip: randomized scene — 16–34 primitives with procedural noise/Voronoi/
+checker/wave textures, 1–3 area lights, a camera moving along an arc, ~35% of
+objects animated.
+
+Per frame:
+
+| file | contents |
+|---|---|
+| `fXXXX_gbuf.npz` | `gt` (clean, 32 spp), `depth` (m), `normal` (world-space), `albedo`, `mv` (pixels), `cam_mat` |
+| `fXXXX_lr.npz` | `lr` (half-res, 2 spp, sub-pixel jitter), `jitter` (pixels) |
+
+### Motion-vector convention (verified empirically)
+
+`sample(frame_t, x - mv) ≈ frame_{t-1}`.
+
+Vectors are in **full-resolution pixels**, not normalised UV. They are available
+with motion blur disabled. Warping a frame by its own vectors drops the mean
+error from 0.023 to 0.0058.
+
+### Dynamic range
+
+The renderer produces linear radiance (highlights up to ~7.0) while the network
+head clamps to [0, 1]. Without tone compression, ~10% of pixels are unreachable
+and training diverges. The pipeline applies `1 - exp(-x)` at load time.
+
+## Limitations
+
+- **Synthetic domain.** Blender's buffers are ideal: exact motion vectors,
+  linear depth, world-space normals. A real engine provides motion vectors in UV
+  space, reversed non-linear depth and quantised normals; the model degrades on
+  such data without fine-tuning.
+- **Scene complexity gap.** Training scenes are 16–34 low-polygon primitives
+  with procedural textures and 1–3 lights. Dense geometry, packed UV layouts,
+  filtered texture artifacts and many shadow-casting lights are outside the
+  training distribution.
+- **No history buffer.** Frames are processed independently, so information
+  hidden in previous frames is never accumulated.
+- **Not real time at 1080p** on a 3060.
+- **Albedo is only valid for dielectrics** (metallic forced to 0 in the
+  generator).
+- **In-distribution evaluation only** — no cross-domain test was run.
+
+## What is actually reusable
+
+1. The **data generator** — sequences with exact G-buffer and motion vectors,
+   cheap to produce.
+2. The **recipe** — which inputs, which losses, what breaks and why.
+3. **Honest numbers on weak hardware** — rarely published.
+
+## Attribution
+
+The shared-state idea is from *Jeveration* ([arXiv:2611.24738](https://arxiv.org/abs/2611.24738)).
+U-Net, FiLM and LPIPS are established public methods. The G-buffer-conditioned
+upscaling problem has been studied by NVIDIA, AMD and Intel. What is specific to
+this repository is the implementation: the generator, the pipeline wiring, the
+motion-vector calibration for Blender 5.3, the HDR finding, and the measurements.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Generated data is yours; no restrictions.
