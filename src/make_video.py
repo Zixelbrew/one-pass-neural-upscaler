@@ -5,13 +5,28 @@ import glob
 import subprocess
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model import Net
 from dataset import build_frame_input, ClipCache, tonemap_np
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def label(img, text, x, y):
+    """Draw a dark pill with white text at (x, y) in pixel coords."""
+    d = ImageDraw.Draw(img, "RGBA")
+    try:
+        font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 18)
+    except Exception:
+        font = ImageFont.load_default()
+    bbox = d.textbbox((0, 0), text, font=font)
+    w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad = 5
+    d.rectangle([x, y, x + w + 2 * pad, y + h + 2 * pad], fill=(0, 0, 0, 170))
+    d.text((x + pad, y + pad - bbox[1]), text, fill=(255, 255, 255, 255), font=font)
+    return img
 
 
 def to8(t):
@@ -46,8 +61,15 @@ def main():
             pred, _ = net(x[None].to(dev).half())
         pred = pred.float()[0].cpu()
         bic = x[:3]
-        panel = np.concatenate([to8(pred), to8(bic), to8(gt)], axis=1)
-        Image.fromarray(panel).save(os.path.join(tmp, f"f{i:04d}.png"))
+        left, mid, right = to8(pred), to8(bic), to8(gt)
+        panel = np.concatenate([left, mid, right], axis=1)
+        im = Image.fromarray(panel)
+        pw = left.shape[1]
+        label(im, "model", 10, 10)
+        label(im, "bicubic", pw + 10, 10)
+        label(im, "ground truth", 2 * pw + 10, 10)
+        label(im, "input: 320x180, 2 spp, jitter", 10, left.shape[0] - 34)
+        im.save(os.path.join(tmp, f"f{i:04d}.png"))
     print("frames:", len(frames))
 
     cmd = ["ffmpeg", "-y", "-framerate", "24", "-i", os.path.join(tmp, "f%04d.png"),
