@@ -88,8 +88,13 @@ class Net(nn.Module):
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
-    def forward(self, x):
-        xi = self.xi_enc(F.interpolate(x, scale_factor=0.25, mode="area"))
+    def compute_xi(self, x):
+        """Global state from the full frame — shared across tiles."""
+        return self.xi_enc(F.interpolate(x, scale_factor=0.25, mode="area"))
+
+    def forward(self, x, xi=None):
+        if xi is None:
+            xi = self.compute_xi(x)
         lr_up = x[:, :3]
 
         e0 = self.f0(self.e0(x), xi)

@@ -50,6 +50,7 @@ LR_SCALE = int(arg("--lr-scale", "2"))
 BASE_SEED = int(arg("--seed", "1"))
 GT_SAMPLES = int(arg("--gt-samples", "32"))
 LR_SAMPLES = int(arg("--lr-samples", "2"))
+COMPLEX = arg("--complexity", "simple") == "complex"
 
 LRX, LRY = RX // LR_SCALE, RY // LR_SCALE
 os.makedirs(OUT_ROOT, exist_ok=True)
@@ -156,10 +157,34 @@ def add_primitive(rng, kind, loc, scale):
     return ob
 
 
+def densify(ob, rng):
+    """Raise polygon count and add surface relief, keeping the silhouette."""
+    sub = ob.modifiers.new("subsurf", "SUBSURF")
+    sub.subdivision_type = "SIMPLE"          # keep shape, just add verts
+    sub.levels = int(rng.integers(2, 4))
+    sub.render_levels = sub.levels
+
+    if rng.random() < 0.7:
+        tex = bpy.data.textures.new(f"disp{ob.name}", type="CLOUDS")
+        tex.noise_scale = float(rng.uniform(0.04, 0.25))
+        tex.noise_depth = 2
+        d = ob.modifiers.new("disp", "DISPLACE")
+        d.texture = tex
+        d.strength = float(rng.uniform(0.02, 0.12))
+        d.mid_level = 0.5
+    return ob
+
+
 def build_scene(rng):
     sc = bpy.context.scene
     sc.render.engine = "BLENDER_EEVEE"
     sc.render.resolution_percentage = 100
+    if COMPLEX:
+        try:
+            sc.eevee.use_shadows = True
+            sc.eevee.use_raytracing = True
+        except Exception as e:
+            print("eevee flags:", e)
     sc.render.fps = 24
     try:
         sc.view_settings.view_transform = "AgX"
@@ -175,7 +200,8 @@ def build_scene(rng):
     import colorsys
     wr, wg, wb = colorsys.hsv_to_rgb(h, rng.uniform(0.0, 0.35), rng.uniform(0.35, 0.85))
     bg.inputs[0].default_value = (wr, wg, wb, 1)
-    bg.inputs[1].default_value = float(rng.uniform(0.6, 1.6))
+    bg.inputs[1].default_value = (float(rng.uniform(0.6, 1.6)) if not COMPLEX
+                                  else float(rng.uniform(1.2, 2.6)))
 
     # ground
     bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
@@ -183,7 +209,7 @@ def build_scene(rng):
     ground.data.materials.append(make_material(rng, "ground"))
 
     # scattered objects
-    n_obj = int(rng.integers(16, 34))
+    n_obj = int(rng.integers(16, 34)) if not COMPLEX else int(rng.integers(30, 60))
     movers = []
     kinds = ["cube", "sphere", "cyl", "cone", "torus"]
     weights = np.array([0.40, 0.22, 0.16, 0.12, 0.10])
@@ -191,7 +217,7 @@ def build_scene(rng):
     for i in range(n_obj):
         kind = str(rng.choice(kinds, p=weights))
         ang = rng.uniform(0, 2 * math.pi)
-        rad = rng.uniform(0.5, 7.5)
+        rad = rng.uniform(0.5, 7.5) if not COMPLEX else rng.uniform(1.5, 16.0)
         loc = (rad * math.cos(ang), rad * math.sin(ang), rng.uniform(0.3, 1.6))
         s = rng.uniform(0.30, 1.8)
         scale = (s * rng.uniform(0.6, 1.4), s * rng.uniform(0.6, 1.4), s * rng.uniform(0.6, 1.8))
@@ -200,6 +226,8 @@ def build_scene(rng):
             continue
         emissive = bool(rng.random() < 0.06)
         ob.data.materials.append(make_material(rng, f"m{i}", emissive=emissive))
+        if COMPLEX:
+            densify(ob, rng)
         # random rotation
         ob.rotation_euler = (rng.uniform(0, 6.28), rng.uniform(0, 6.28), rng.uniform(0, 6.28))
         if rng.random() < 0.35:
@@ -213,7 +241,7 @@ def build_scene(rng):
             })
 
     # lights
-    n_lights = int(rng.integers(1, 4))
+    n_lights = int(rng.integers(1, 4)) if not COMPLEX else int(rng.integers(3, 7))
     for i in range(n_lights):
         ang = rng.uniform(0, 2 * math.pi)
         rad = rng.uniform(3, 12)
@@ -221,8 +249,10 @@ def build_scene(rng):
                                  location=(rad * math.cos(ang), rad * math.sin(ang),
                                            rng.uniform(4, 10)))
         li = bpy.context.object
-        li.data.energy = float(rng.uniform(500, 2600))
-        li.data.size = float(rng.uniform(2.0, 7.0))
+        li.data.energy = (float(rng.uniform(500, 2600)) if not COMPLEX
+                          else float(rng.uniform(1500, 5000)))
+        li.data.size = (float(rng.uniform(2.0, 7.0)) if not COMPLEX
+                        else float(rng.uniform(1.5, 5.0)))
         li.rotation_euler = (rng.uniform(0.3, 1.4), 0, rng.uniform(0, 6.28))
 
     # camera
@@ -233,12 +263,12 @@ def build_scene(rng):
     sc.camera = cam
 
     # camera path: arc around origin with slight height variation
-    cam_r = rng.uniform(4.8, 8.5)
+    cam_r = rng.uniform(4.8, 8.5) if not COMPLEX else rng.uniform(12.0, 22.0)
     cam_a0 = rng.uniform(0, 2 * math.pi)
     cam_span = rng.uniform(-0.9, 0.9)
-    cam_h0 = rng.uniform(0.9, 2.8)
+    cam_h0 = rng.uniform(0.9, 2.8) if not COMPLEX else rng.uniform(3.0, 7.0)
     cam_h1 = cam_h0 + rng.uniform(-1.5, 1.5)
-    look_z = rng.uniform(0.5, 1.1)
+    look_z = rng.uniform(0.5, 1.1) if not COMPLEX else rng.uniform(1.0, 2.5)
 
     return sc, cam, ground, movers, dict(cam_r=cam_r, cam_a0=cam_a0, cam_span=cam_span,
                                          cam_h0=cam_h0, cam_h1=cam_h1, look_z=look_z)

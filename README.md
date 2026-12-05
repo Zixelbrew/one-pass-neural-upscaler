@@ -164,6 +164,31 @@ and training diverges. The pipeline applies `1 - exp(-x)` at load time.
   generator).
 - **In-distribution evaluation only** — no cross-domain test was run.
 
+## Performance experiments
+
+Measured on the RTX 3060 at 1080p (FP16, batch 1, median of 4-5 runs).
+
+| attempt | result | verdict |
+|---|---|---|
+| FP32 → FP16 weights | 203 → 145 ms | **1.4× — keep** |
+| Tiled, sequential (256, halo 32) | 254 ms | 0.60× — worse |
+| Tiled, batched (256, halo 64, batch 8) | 332 ms | 0.46× — worse |
+| Tiled at 4K (512, halo 64, batch 4) | 953 ms vs 607 full | 0.64× — worse |
+| INT8 | not yet measured | — |
+
+**Tiling does not make this faster.** The full frame already saturates the GPU
+(8.9 GB VRAM at 1080p); tiles add halo work and launch overhead without freeing
+anything. What tiling *does* buy is memory: 8.9 GB → 1.6 GB, which is the
+difference between "runs at 4K" and "doesn't". Use it for memory, not speed.
+
+`src/tile_infer.py` and `src/tile_bench_batched.py` contain the implementation
+and the benchmark, if you want to reproduce or extend it. Note that tiled output
+differs from full-frame output by ~34 dB (PSNR) because tile edges are padded
+with zeros; reflect-padding would close most of that gap.
+
+The real speed lever left is architectural: run the encoder at half resolution
+and only the decoder at full. That removes work rather than reshuffling it.
+
 ## What is actually reusable
 
 1. The **data generator** — sequences with exact G-buffer and motion vectors,
