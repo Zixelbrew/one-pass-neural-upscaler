@@ -20,3 +20,7 @@ _np/
 # keep only the final checkpoint in the repo
 checkpoints/*.pt
 !checkpoints/run2_last.pt
+
+# scratch from web checks
+rd_test.html
+*.html.tmp
