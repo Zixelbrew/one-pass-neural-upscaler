@@ -24,3 +24,4 @@ checkpoints/*.pt
 # scratch from web checks
 rd_test.html
 *.html.tmp
+!checkpoints/ft_last.pt

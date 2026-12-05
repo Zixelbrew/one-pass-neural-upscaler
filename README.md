@@ -46,11 +46,11 @@ free.
 
 | metric | bicubic | **this model** | gain |
 |---|---|---|---|
-| PSNR ↑ | 31.50 | **37.62** | +6.12 dB |
-| SSIM ↑ | 0.868 | **0.955** | +0.087 |
-| LPIPS ↓ | 0.185 | **0.036** | 5.2× better |
-| temporal error ↓ | 0.0371 | **0.0323** | −13% |
-| static flicker ↓ | 0.0278 | **0.0221** | −20% |
+| PSNR ↑ | 31.50 | **38.05** | +6.54 dB |
+| SSIM ↑ | 0.868 | **0.956** | +0.088 |
+| LPIPS ↓ | 0.185 | **0.033** | 5.6× better |
+| temporal error ↓ | 0.0371 | **0.0324** | −13% |
+| static flicker ↓ | 0.0278 | **0.0217** | −22% |
 
 The gain is large because the input is genuinely bad: a quarter of the pixel
 count at two samples per pixel. This is not comparable to production upscalers,
@@ -58,15 +58,40 @@ whose inputs are of incomparably higher quality.
 
 Video (model | bicubic | ground truth): [`samples/compare.mp4`](samples/compare.mp4)
 
+### Scene complexity
+
+The model was then fine-tuned on a second, harder domain: 60 more clips with
+30–60 objects, SIMPLE subdivision to tens of thousands of polygons, displace
+modifiers for surface relief, 3–7 lights and ray-traced shading. Both domains
+were kept in training (50/50) so the model would not forget the easy one.
+
+| metric | simple, bicubic | simple, model | complex, bicubic | complex, model |
+|---|---|---|---|---|
+| PSNR ↑ | 31.50 | **38.05** | 27.32 | **33.49** |
+| SSIM ↑ | 0.868 | **0.956** | 0.852 | **0.953** |
+| LPIPS ↓ | 0.185 | **0.033** | 0.210 | **0.039** |
+| temporal error ↓ | 0.0371 | **0.0324** | 0.0452 | **0.0346** |
+| static flicker ↓ | 0.0278 | **0.0217** | 0.0371 | **0.0204** |
+
+Gain over bicubic: **+6.5 dB / 5.6× LPIPS** on simple scenes, **+6.2 dB /
+5.4× LPIPS** on complex ones. Fine-tuning did not trade one domain for the
+other — simple-scene PSNR went *up* from 37.62 to 38.05.
+
+What complex scenes cost: validation PSNR plateaus at ~33 dB and does not move
+past ~10k steps. That ceiling is a data problem, not an architecture one —
+60 synthetic clips with one style of geometry is not enough variety for the
+model to generalise further. The obvious next step is 200–300 clips including
+alpha-tested foliage, real UV textures and varied interiors.
+
 ### Latency and VRAM
 
 RTX 3060, FP16, batch 1, CUDA events, 60 iterations after warmup:
 
 | output resolution | median | p95 | VRAM |
 |---|---|---|---|
-| 640×360 | 17.3 ms | 18.0 ms | 218 MB |
-| 1280×720 | 65.2 ms | 65.9 ms | 722 MB |
-| 1920×1080 | 145.1 ms | 146.1 ms | 1,567 MB |
+| 640×360 | 20.0 ms | 21.3 ms | 218 MB |
+| 1280×720 | 77.2 ms | 83.4 ms | 722 MB |
+| 1920×1080 | 164.5 ms | 174.1 ms | 1,567 MB |
 
 **Not real time at 1080p on this GPU** — 7 fps. Most of the time is spent at
 full resolution, where the model is memory-bound rather than compute-bound.
@@ -92,14 +117,15 @@ python src/eval.py --ckpt checkpoints/run_last.pt --latency
 python src/make_video.py checkpoints/run_last.pt
 ```
 
-A pretrained checkpoint is included: `checkpoints/run2_last.pt` (30,000 steps,
-25 MB).
+Two checkpoints are included:
 
-Verify it matches the results below:
+- `checkpoints/run2_last.pt` — 30,000 steps, simple scenes only (the original run)
+- `checkpoints/ft_last.pt` — +15,000 fine-tuning steps on simple+complex mix
+  (**this is the one the numbers above come from**)
 
 ```bash
-sha256sum checkpoints/run2_last.pt
-# 0210743117934fd7bdc6b8985fbe91d32c1872e4bde08e9000d0be27c552a247
+sha256sum checkpoints/ft_last.pt
+# dfd17a3aaf01deba171c94f7cf3e4a1a37a43f8806723d638589c426eaa1ab9a
 ```
 
 On Windows, `run_gen.bat` and `run_train.bat` do steps 2 and 3 on double-click.

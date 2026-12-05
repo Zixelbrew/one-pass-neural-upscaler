@@ -49,6 +49,7 @@ def main():
     ap.add_argument("--ckpt-every", type=int, default=500)
     ap.add_argument("--val-every", type=int, default=1000)
     ap.add_argument("--resume", default="")
+    ap.add_argument("--init-from", default="", help="load weights only, start a fresh run")
     ap.add_argument("--val-clips", type=int, default=6)
     ap.add_argument("--tag", default="run")
     args = ap.parse_args()
@@ -82,6 +83,11 @@ def main():
         p.requires_grad_(False)
 
     step = 0
+    if args.init_from and os.path.exists(args.init_from):
+        ck = torch.load(args.init_from, map_location=dev)
+        net.load_state_dict(ck["net"])
+        print(f"initialised weights from {args.init_from} (step {ck.get('step')}), "
+              f"fresh optimiser, step counter reset", flush=True)
     if args.resume and os.path.exists(args.resume):
         ck = torch.load(args.resume, map_location=dev)
         net.load_state_dict(ck["net"])

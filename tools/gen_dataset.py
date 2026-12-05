@@ -51,6 +51,7 @@ BASE_SEED = int(arg("--seed", "1"))
 GT_SAMPLES = int(arg("--gt-samples", "32"))
 LR_SAMPLES = int(arg("--lr-samples", "2"))
 COMPLEX = arg("--complexity", "simple") == "complex"
+CLIP_OFFSET = int(arg("--clip-offset", "0"))
 
 LRX, LRY = RX // LR_SCALE, RY // LR_SCALE
 os.makedirs(OUT_ROOT, exist_ok=True)
@@ -366,10 +367,10 @@ def normals_to_view(nrm_world, cam_matrix):
 
 def render_clip(clip_idx):
     rng = rng_for(clip_idx)
-    clip_dir = os.path.join(OUT_ROOT, f"clip{clip_idx:04d}")
+    clip_dir = os.path.join(OUT_ROOT, f"clip{clip_idx + CLIP_OFFSET:04d}")
     os.makedirs(clip_dir, exist_ok=True)
     if os.path.exists(os.path.join(clip_dir, "done.txt")):
-        return f"clip{clip_idx:04d} SKIP (done)"
+        return f"clip{clip_idx + CLIP_OFFSET:04d} SKIP (done)"
 
     clear()
     sc, cam, ground, movers, path = build_scene(rng)
@@ -437,7 +438,7 @@ def render_clip(clip_idx):
     with open(os.path.join(clip_dir, "done.txt"), "w") as fh:
         fh.write(f"frames={N_FRAMES} res={RX}x{RY} lr={LRX}x{LRY} "
                  f"secs={time.time() - t0:.1f}\n")
-    return f"clip{clip_idx:04d} OK {time.time() - t0:.1f}s"
+    return f"clip{clip_idx + CLIP_OFFSET:04d} OK {time.time() - t0:.1f}s"
 
 
 def main():

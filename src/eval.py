@@ -79,6 +79,7 @@ def main():
     ap.add_argument("--data", default=os.path.join(REPO, "data", "train"))
     ap.add_argument("--out", default=os.path.join(REPO, "samples", "eval"))
     ap.add_argument("--val-clips", type=int, default=6)
+    ap.add_argument("--clip-range", default="", help="e.g. 0000:0060 to restrict by clip index")
     ap.add_argument("--max-frames", type=int, default=48)
     ap.add_argument("--latency", action="store_true")
     args = ap.parse_args()
@@ -94,7 +95,11 @@ def main():
 
     clips = sorted(glob.glob(os.path.join(args.data, "clip*")))
     clips = [c for c in clips if os.path.exists(os.path.join(c, "done.txt"))]
-    clips = clips[-args.val_clips:]
+    if args.clip_range:
+        a, b = args.clip_range.split(":")
+        clips = [c for c in clips
+                 if a <= os.path.basename(c)[4:8] < b]
+    clips = clips[-args.val_clips:] if args.val_clips > 0 else clips
     print("eval clips:", [os.path.basename(c) for c in clips])
 
     import lpips
