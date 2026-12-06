@@ -223,6 +223,41 @@ number came from the in-training validation loop, which evaluates only 8 frames
 and is therefore dominated by noise. The table above uses the full evaluation
 script over 288 frames. The 8-frame loop has since been widened.
 
+
+## LR-path architecture: 3x faster, 3.6x less VRAM, -0.5 dB
+
+The original model runs at full resolution: bicubic upscales the noisy 320x180
+frame to 640x360, and the U-Net cleans it there. That costs 8.9 GB of VRAM at
+1080p and 179 ms per frame.
+
+The LR variant (src/model_lr.py) runs the whole U-Net in low resolution and
+upscales once at the end with a pixel shuffle. Same inputs, same losses, same
+data (180 clips), 30k steps each.
+
+| metric | HR (`ft3`) | LR | delta |
+|---|---|---|---|
+| PSNR | 32.01 | 31.52 | -0.49 dB |
+| SSIM | 0.9473 | 0.9321 | -0.015 |
+| LPIPS | 0.0459 | 0.0495 | +0.0036 |
+| temporal | 0.0418 | **0.0393** | better |
+| flicker | 0.0238 | **0.0220** | better |
+| latency 640x360 | 21.5 ms | **7.2 ms** | 3.0x |
+| latency 720p | 81.0 ms | **25.6 ms** | 3.2x |
+| latency 1080p | 179 ms | **55 ms** | 3.2x |
+| VRAM 1080p | 1702 MB | **467 MB** | 3.6x |
+
+Parameters: 2.15M (HR) vs 3.05M (LR) - the LR net is wider because it can
+afford to be; the pixel count still wins.
+
+Trade-off: half a decibel of fidelity for three times the speed and a third of
+the memory. Temporal stability improves rather than degrades, which is the
+opposite of what one might expect from losing detail.
+
+Data note: the LR path cannot use `data/train` directly at training speed -
+numpy preprocessing dominates. `src/prep_lr_cache.py` precomputes the
+conditioning once (37 GB for 180 clips) and `--cached` reads it back, taking
+training from 1.1 to 5.8 it/s.
+
 ## Performance experiments
 
 Measured on the RTX 3060 at 1080p (FP16, batch 1, median of 4-5 runs).

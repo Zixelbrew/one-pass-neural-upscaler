@@ -16,7 +16,9 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model import Net
+from model_lr import NetLR
 from dataset import build_frame_input, ClipCache, tonemap_np
+from dataset_lr import build_frame_input_lr
 from train import warp_by_mv
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -82,6 +84,7 @@ def main():
     ap.add_argument("--clip-range", default="", help="e.g. 0000:0060 to restrict by clip index")
     ap.add_argument("--max-frames", type=int, default=48)
     ap.add_argument("--latency", action="store_true")
+    ap.add_argument("--arch", choices=["hr", "lr"], default="hr")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
@@ -91,7 +94,7 @@ def main():
     use_xi = True
     if ck is not None:
         use_xi = any(k.startswith("xi_enc") for k in ck["net"])
-    net = Net(use_xi=use_xi).to(dev).half().eval()
+    net = (NetLR(use_xi=use_xi) if args.arch == "lr" else Net(use_xi=use_xi)).to(dev).half().eval()
     if ck is not None:
         net.load_state_dict({k: v.half() for k, v in ck["net"].items()})
         print("loaded", args.ckpt, "step", ck.get("step"), "use_xi=", use_xi)
@@ -113,12 +116,18 @@ def main():
         frames = load_clip_frames(cdir)[:args.max_frames]
         pred_seq, bic_seq, mv_seq, val_seq = [], [], [], []
         for fr in frames:
-            x, gt, mv, valid = build_frame_input(fr)
-            x = x[None].to(dev).half()
+            if args.arch == "lr":
+                x, gt, mv, valid = build_frame_input_lr(fr)
+                bic = F.interpolate(x[:3][None], scale_factor=2, mode="bicubic",
+                                    align_corners=False)[0]
+            else:
+                x, gt, mv, valid = build_frame_input(fr)
+                bic = x[:3]
+            xd = x[None].to(dev).half()
             with torch.no_grad():
-                pred, _ = net(x)
+                pred, _ = net(xd)
             pred = pred.float()[0].cpu()
-            bic = x[0, :3].float().cpu()
+            bic = bic.float().cpu()
             pred_seq.append(pred)
             bic_seq.append(bic)
             mv_seq.append(mv)
@@ -168,7 +177,8 @@ def main():
     lat = {}
     if args.latency:
         for (W, H) in [(640, 360), (1280, 720), (1920, 1080)]:
-            x = torch.rand(1, 15, H, W, device=dev).half()
+            hh, ww = (H // 2, W // 2) if args.arch == "lr" else (H, W)
+            x = torch.rand(1, 15, hh, ww, device=dev).half()
             for _ in range(5):
                 with torch.no_grad():
                     net(x)
