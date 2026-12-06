@@ -185,3 +185,28 @@ PatchGAN рассчитан на натуральную статистику (т
 гладкие кубы. Adversarial-лосс учит фабриковать структуру, которой нет.
 
 Вывод: supervised LR — финальная модель. GAN — только с реальными данными.
+
+## nr-record (Apex Neural Rendering): попытка записать реальные данные
+
+Цель: получить настоящий игровой G-buffer с depth/motion/normals/albedo —
+то, чего не хватает синтетике для GAN.
+
+Что сделано:
+- скачаны ANR FG V.B20 и nr-record 1.2 (Apex Compute);
+- nr-record разложен в Cyberpunk 2077/bin/x64/OptiScaler/custom/nr-record;
+- OptiScaler обновлён 0.9.86 -> 0.10.0-dev (пакет ANR);
+- в OptiScaler.ini прописано Dx12Upscaler=nr-record и секция
+  [nr-record] UpscalerIndex=0.
+
+Результат: nr-record НЕ появляется в списке SR-апскейлеров OptiScaler
+0.10-dev, в блоке Detected его нет. Лог OptiScaler.log пуст (0 байт) при
+LogToFile=true и LogLevel=5, диагностировать нечем.
+
+Вероятная причина: nr-record 1.2 рассчитан на OptiScaler 0.9.x, а в
+0.10-dev механизм кастомных апскейлеров переделан (сборка dev).
+
+Откат: Dx12Upscaler=dlss, игра работает. Бэкапы:
+dxgi.dll.backup_0.9.86, OptiScaler.ini.backup_0.9.86.
+
+Дальше: спросить в Discord ANR; либо FG-режим nr-record (нужен DLSSG),
+либо готовые датасеты.
