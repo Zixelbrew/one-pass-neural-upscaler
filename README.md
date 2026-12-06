@@ -296,6 +296,41 @@ training only with a real-photo or real-video dataset. The trainer and the
 discriminator are kept in the repo (src/train_gan.py, src/discriminator.py)
 so the experiment is reproducible.
 
+
+## ONNX export (universality, not speed)
+
+`src/export_onnx.py` exports the LR model to a self-contained ONNX file
+(12.5 MB fp32) with dynamic H/W:
+
+| | |
+|---|---|
+| file | `lr_upscaler.onnx` (12.5 MB) |
+| input | `cond` (B,15,H,W) float32 |
+| output | `rgb` (B,3,2H,2W) float32 |
+| parity vs PyTorch | max abs diff **4.4e-06** |
+| dynamic sizes | 320x180 and 480x270 both verified |
+
+Measured latency on this machine (RTX 3060):
+
+| runtime | 640x360 | 1080p |
+|---|---|---|
+| PyTorch CUDA fp16 | **55 ms** | **55 ms** (1080p) |
+| PyTorch CPU | 70 ms | — |
+| onnxruntime CPU | 268 ms | 3606 ms |
+| onnxruntime DirectML | — | 2947 ms (static graph only) |
+
+Two findings worth recording:
+
+1. **DirectML cannot run the dynamic-shape graph** - it fails on `Reshape`
+   (pixel_shuffle). A static export per resolution works, but it is still
+   30x slower than PyTorch on the same GPU, so DML is not a useful path here.
+2. **onnxruntime-gpu would need CUDA 12 + cuDNN 9** and did not come up in
+   this environment. TensorRT or a working ORT-GPU build is the realistic
+   path to matching PyTorch speed outside it.
+
+So ONNX is exported for **portability** (people on other stacks can load it),
+not as a speed-up. The fast path on NVIDIA remains PyTorch fp16.
+
 ## Performance experiments
 
 Measured on the RTX 3060 at 1080p (FP16, batch 1, median of 4-5 runs).
