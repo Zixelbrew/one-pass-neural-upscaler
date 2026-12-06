@@ -12,7 +12,7 @@ import torch.nn as nn
 
 
 class PatchDisc(nn.Module):
-    def __init__(self, cin=3, base=48, n_layers=3):
+    def __init__(self, cin=3, base=64, n_layers=4):
         super().__init__()
         layers = [nn.Conv2d(cin, base, 4, 2, 1), nn.LeakyReLU(0.2, True)]
         mult = 1

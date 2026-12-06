@@ -258,6 +258,44 @@ numpy preprocessing dominates. `src/prep_lr_cache.py` precomputes the
 conditioning once (37 GB for 180 clips) and `--cached` reads it back, taking
 training from 1.1 to 5.8 it/s.
 
+
+## Negative result: adversarial fine-tuning did not help on this dataset
+
+Three attempts to add a PatchGAN discriminator to the LR generator, all starting
+from the supervised checkpoint (31.52 dB):
+
+| attempt | setting | outcome |
+|---|---|---|
+| 1 | w_adv=0.1, D=1.56M | D collapsed to 0.88, PSNR 28.91 |
+| 2 | w_adv=0.02, lr 3e-5 | D collapsed to 0.71, PSNR 29.87 |
+| 3 | w_adv=0.005, R1=10, D=6.96M | D held ~1.4-1.9, but quality still fell |
+
+Full evaluation at the best checkpoint of attempt 3 (step 4000) versus
+supervised:
+
+| metric | supervised | GAN (4k) | GAN (11k) |
+|---|---|---|---|
+| PSNR | **31.52** | 31.02 | 30.59 |
+| SSIM | **0.9321** | 0.9217 | 0.9141 |
+| LPIPS | **0.0495** | 0.0545 | 0.0631 |
+| temporal | **0.0393** | 0.0418 | 0.0429 |
+| flicker | **0.0220** | 0.0244 | 0.0254 |
+
+**The GAN loses on every metric, including LPIPS.** It is not producing
+sharpness - it is producing artefacts that the perceptual metric scores worse.
+
+Diagnosis: the dataset is procedural geometry with noise textures. There is no
+real high-frequency detail for a generator to recover, so the adversarial term
+only teaches it to fabricate structure that does not exist. PatchGAN expects
+natural image statistics (grass, hair, skin, fabric) - textures that L1
+smooths and a discriminator can distinguish. Our cubes and displaced planes
+have no such statistics.
+
+Conclusion: keep the supervised LR model as the product. Revisit adversarial
+training only with a real-photo or real-video dataset. The trainer and the
+discriminator are kept in the repo (src/train_gan.py, src/discriminator.py)
+so the experiment is reproducible.
+
 ## Performance experiments
 
 Measured on the RTX 3060 at 1080p (FP16, batch 1, median of 4-5 runs).
