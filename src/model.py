@@ -66,10 +66,11 @@ class XiEncoder(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, cin=15, base=40, xi_dim=64):
+    def __init__(self, cin=15, base=40, xi_dim=64, use_xi=True):
         super().__init__()
+        self.use_xi = use_xi
         c = [base, base * 2, base * 3, base * 4]
-        self.xi_enc = XiEncoder(cin, xi_dim)
+        self.xi_enc = XiEncoder(cin, xi_dim) if use_xi else None
         self.e0 = ConvBlock(cin, c[0])
         self.e1 = ConvBlock(c[0], c[1])
         self.e2 = ConvBlock(c[1], c[2])
@@ -79,30 +80,36 @@ class Net(nn.Module):
         self.d2 = ConvBlock(c[2] + c[2], c[1])
         self.d1 = ConvBlock(c[1] + c[1], c[0])
         self.d0 = ConvBlock(c[0] + c[0], c[0])
-        self.f0 = FiLM(xi_dim, c[0])
-        self.f1 = FiLM(xi_dim, c[1])
-        self.f2 = FiLM(xi_dim, c[2])
-        self.f3 = FiLM(xi_dim, c[3])
-        self.fm = FiLM(xi_dim, c[3])
+        if use_xi:
+            self.f0 = FiLM(xi_dim, c[0])
+            self.f1 = FiLM(xi_dim, c[1])
+            self.f2 = FiLM(xi_dim, c[2])
+            self.f3 = FiLM(xi_dim, c[3])
+            self.fm = FiLM(xi_dim, c[3])
         self.head = nn.Conv2d(c[0], 3, 3, padding=1)
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
     def compute_xi(self, x):
         """Global state from the full frame — shared across tiles."""
+        if not self.use_xi:
+            return None
         return self.xi_enc(F.interpolate(x, scale_factor=0.25, mode="area"))
 
     def forward(self, x, xi=None):
-        if xi is None:
+        if self.use_xi and xi is None:
             xi = self.compute_xi(x)
         lr_up = x[:, :3]
 
-        e0 = self.f0(self.e0(x), xi)
-        e1 = self.f1(self.e1(F.avg_pool2d(e0, 2)), xi)
-        e2 = self.f2(self.e2(F.avg_pool2d(e1, 2)), xi)
-        e3 = self.f3(self.e3(F.avg_pool2d(e2, 2)), xi)
+        def f(mod, h, level):
+            return mod(h, xi) if self.use_xi else h
 
-        m = self.fm(self.mid(e3), xi)
+        e0 = f(self.f0, self.e0(x), 0) if self.use_xi else self.e0(x)
+        e1_ = self.e1(F.avg_pool2d(e0, 2)); e1 = f(self.f1, e1_, 1) if self.use_xi else e1_
+        e2_ = self.e2(F.avg_pool2d(e1, 2)); e2 = f(self.f2, e2_, 2) if self.use_xi else e2_
+        e3_ = self.e3(F.avg_pool2d(e2, 2)); e3 = f(self.f3, e3_, 3) if self.use_xi else e3_
+
+        m_ = self.mid(e3); m = f(self.fm, m_, 4) if self.use_xi else m_
 
         d3 = F.interpolate(m, size=e3.shape[-2:], mode="nearest")
         d3 = self.d3(torch.cat([d3, e3], 1))

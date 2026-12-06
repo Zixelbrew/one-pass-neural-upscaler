@@ -118,12 +118,16 @@ def build_frame_input(fr):
 
 
 class PairDataset(Dataset):
-    def __init__(self, root, crop=256, train=True, val_clips=6, cache_clips=6):
+    def __init__(self, root, crop=256, train=True, val_clips=6, cache_clips=6,
+                 clip_range=""):
         self.root = root
         self.crop = crop
         self.train = train
         clips = sorted(glob.glob(os.path.join(root, "clip*")))
         clips = [c for c in clips if os.path.exists(os.path.join(c, "done.txt"))]
+        if clip_range:
+            a, b = clip_range.split(":")
+            clips = [c for c in clips if a <= os.path.basename(c)[4:8] < b]
         if not clips:
             raise RuntimeError(f"no finished clips under {root}")
         # split by clip, never by frame (avoid leakage)
@@ -199,11 +203,12 @@ class ClipGroupedSampler(torch.utils.data.Sampler):
         return sum(len(v) for v in self.by_clip.values())
 
 
-def build_loaders(root, crop=256, batch=8, workers=0, val_clips=6, cache_clips=3):
+def build_loaders(root, crop=256, batch=8, workers=0, val_clips=6, cache_clips=3,
+                  clip_range=""):
     tr = PairDataset(root, crop=crop, train=True, val_clips=val_clips,
-                     cache_clips=cache_clips)
+                     cache_clips=cache_clips, clip_range=clip_range)
     va = PairDataset(root, crop=480, train=False, val_clips=val_clips,
-                     cache_clips=1)
+                     cache_clips=1, clip_range=clip_range)
     sampler = ClipGroupedSampler(tr)
     tl = torch.utils.data.DataLoader(tr, batch_size=batch, sampler=sampler,
                                      num_workers=workers, drop_last=True,
