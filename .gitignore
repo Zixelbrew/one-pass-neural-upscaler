@@ -28,3 +28,6 @@ rd_test.html
 
 # third-party ANR tooling, not ours to redistribute
 _anr/
+
+# user-provided scenes, never committed
+scenes/
