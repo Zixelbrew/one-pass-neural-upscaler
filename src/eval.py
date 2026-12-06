@@ -86,12 +86,15 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     dev = "cuda"
-    net = Net().to(dev).half().eval()
-    ck = None
-    if args.ckpt:
-        ck = torch.load(args.ckpt, map_location=dev)
+    ck = torch.load(args.ckpt, map_location=dev) if args.ckpt else None
+    # infer whether the checkpoint has the shared latent
+    use_xi = True
+    if ck is not None:
+        use_xi = any(k.startswith("xi_enc") for k in ck["net"])
+    net = Net(use_xi=use_xi).to(dev).half().eval()
+    if ck is not None:
         net.load_state_dict({k: v.half() for k, v in ck["net"].items()})
-        print("loaded", args.ckpt, "step", ck.get("step"))
+        print("loaded", args.ckpt, "step", ck.get("step"), "use_xi=", use_xi)
 
     clips = sorted(glob.glob(os.path.join(args.data, "clip*")))
     clips = [c for c in clips if os.path.exists(os.path.join(c, "done.txt"))]

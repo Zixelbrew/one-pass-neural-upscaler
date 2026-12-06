@@ -51,6 +51,8 @@ def main():
     ap.add_argument("--resume", default="")
     ap.add_argument("--init-from", default="", help="load weights only, start a fresh run")
     ap.add_argument("--val-clips", type=int, default=6)
+    ap.add_argument("--no-xi", action="store_true", help="ablation: disable the shared latent")
+    ap.add_argument("--clip-range", default="")
     ap.add_argument("--tag", default="run")
     args = ap.parse_args()
 
@@ -63,13 +65,14 @@ def main():
         logw.writerow(["step", "loss", "l1", "lpips", "temporal", "xi_std", "lr", "sec"])
 
     tl, vl = build_loaders(args.data, crop=args.crop, batch=args.batch,
-                           workers=args.workers, val_clips=args.val_clips)
+                           workers=args.workers, val_clips=args.val_clips,
+                           clip_range=args.clip_range)
     print(f"train pairs={len(tl.dataset)} val pairs={len(vl.dataset)}")
     print(f"train clips={len(tl.dataset.clips)} val clips={len(vl.dataset.clips)}")
 
     dev = "cuda"
     torch.backends.cudnn.benchmark = True
-    net = Net().to(dev)
+    net = Net(use_xi=not args.no_xi).to(dev)
     print("params M:", count_params(net) / 1e6)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, betas=(0.9, 0.99),
                             weight_decay=1e-4)
@@ -128,7 +131,7 @@ def main():
 
         pred = pred.float()
         predp = predp.float()
-        xi_prev = xi_prev.float()
+        xi_prev = xi_prev.float() if xi_prev is not None else None
 
         l1 = charbonnier(pred, gt)
         # LPIPS is the most expensive term; run it every other step and
@@ -148,7 +151,10 @@ def main():
         flicker = ((pred - predp).abs().mean(1, keepdim=True) * static).sum() / (static.sum() + 1e-6)
 
         # xi consistency: the shared state must describe the scene, not the frame
-        xi_cons = ((xi - xi_prev) ** 2).mean()
+        if xi is not None:
+            xi_cons = ((xi - xi_prev.float()) ** 2).mean()
+        else:
+            xi_cons = torch.zeros((), device=dev)
         loss = (l1 + lp + args.w_temp * (temporal + 0.5 * flicker)
                 + args.w_xi * xi_cons)
 
@@ -162,7 +168,7 @@ def main():
         step += 1
 
         vals = [float(l1), float(lp) / max(args.w_lpips * 2, 1e-6), float(temporal)]
-        xi_std = float(xi.detach().std())
+        xi_std = float(xi.detach().std()) if xi is not None else 0.0
         running = vals if running is None else [0.98 * a + 0.02 * b2 for a, b2 in zip(running, vals)]
 
         if step % 50 == 0:
@@ -184,7 +190,7 @@ def main():
             ps, ts = [], []
             with torch.no_grad():
                 for j, vb in enumerate(vl):
-                    if j >= 8:
+                    if j >= 48:
                         break
                     vx = vb["x"].to(dev)
                     vgt = vb["gt"].to(dev)

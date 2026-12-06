@@ -190,6 +190,39 @@ and training diverges. The pipeline applies `1 - exp(-x)` at load time.
   generator).
 - **In-distribution evaluation only** — no cross-domain test was run.
 
+## Ablation: does the shared latent ξ actually help?
+
+We trained the same architecture with the shared latent **removed** (no ξ encoder,
+no FiLM — 2.013M params vs 2.146M), on identical data, identical schedule, 30,000
+steps each. Evaluated on 288 frames from 6 held-out clips (full frames, not crops).
+
+| | with ξ | without ξ | delta |
+|---|---|---|---|
+| PSNR ↑ | 37.62 | **37.68** | +0.06 for **without** |
+| SSIM ↑ | 0.9550 | **0.9554** | +0.0004 |
+| LPIPS ↓ | **0.0356** | 0.0359 | +0.0003 |
+| temporal error ↓ | 0.0323 | **0.0318** | −0.0005 |
+| static flicker ↓ | 0.0221 | **0.0217** | −0.0004 |
+
+**Conclusion: in a restoration task, the shared latent does not help.** The model
+without it is marginally better on PSNR, temporal error and flicker, and
+marginally worse on LPIPS. All differences are inside measurement noise.
+
+Why this is expected: in generation, many valid answers exist and parallel
+per-position decisions must be coordinated, which is what ξ is for. In
+restoration there is exactly one correct answer and the supervised loss already
+pins every pixel to it — there is nothing to coordinate.
+
+The mechanism is kept in the codebase for the settings where it *should* matter:
+generative (adversarial) upscaling, frame generation, and a temporal variant of
+the state (`ξ_t = 0.9·ξ_{t-1} + 0.1·enc(frame_t)`) that could give temporal
+stability without a pixel history buffer. See "next steps".
+
+**Methodology note:** an earlier internal estimate suggested ξ gave ~0.6 dB. That
+number came from the in-training validation loop, which evaluates only 8 frames
+and is therefore dominated by noise. The table above uses the full evaluation
+script over 288 frames. The 8-frame loop has since been widened.
+
 ## Performance experiments
 
 Measured on the RTX 3060 at 1080p (FP16, batch 1, median of 4-5 runs).
