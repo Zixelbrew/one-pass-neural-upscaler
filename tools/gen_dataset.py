@@ -450,4 +450,5 @@ def main():
         print(f"[{c + 1}/{N_CLIPS}] {msg} elapsed={time.time() - t0:.0f}s", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

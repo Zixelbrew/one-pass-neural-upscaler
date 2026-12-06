@@ -25,3 +25,6 @@ checkpoints/*.pt
 rd_test.html
 *.html.tmp
 !checkpoints/ft_last.pt
+
+# third-party ANR tooling, not ours to redistribute
+_anr/
