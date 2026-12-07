@@ -25,8 +25,9 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from bpy.types import Panel, Operator, PropertyGroup
 
 
-PASSES = ["Image", "Depth", "Normal", "Diffuse Color"]
-TYPES = {"Image": "RGBA", "Depth": "FLOAT", "Normal": "VECTOR", "Diffuse Color": "RGBA"}
+PASSES = ["Image", "Depth", "Normal", "Diffuse Color", "Vector"]
+TYPES = {"Image": "RGBA", "Depth": "FLOAT", "Normal": "VECTOR",
+         "Diffuse Color": "RGBA", "Vector": "VECTOR"}
 
 
 def addon_dir():
@@ -87,8 +88,9 @@ class NU_OT_render(Operator):
     def _execute(self, context):
         prefs = context.preferences.addons[__name__].preferences
         py = find_python()
-        if not py:
-            self.report({'ERROR'}, "Python with torch not found - set it in the panel")
+        if not py and not onnx_available():
+            self.report({'ERROR'}, "Neither the bundled ONNX runtime nor a Python "
+                                   "with torch was found")
             return {'CANCELLED'}
 
         sc = context.scene
@@ -99,8 +101,8 @@ class NU_OT_render(Operator):
                     spp=getattr(sc.eevee, "taa_render_samples", 32))
         try:
             sc.render.resolution_percentage = 100
-            lw = max(64, orig["w"] // prefs.scale)
-            lh = max(64, orig["h"] // prefs.scale)
+            lw = max(64, int(orig["w"] * prefs.res_pct / 100))
+            lh = max(64, int(orig["h"] * prefs.res_pct / 100))
             sc.render.resolution_x, sc.render.resolution_y = lw, lh
             if hasattr(sc, "eevee"):
                 sc.eevee.taa_render_samples = prefs.samples
@@ -120,19 +122,28 @@ class NU_OT_render(Operator):
                 return {'CANCELLED'}
 
             out = os.path.join(tmp, "upscaled.png")
-            script = os.path.join(addon_dir(), "upscale_frame.py")
-            cmd = [py, script, "--exr", src, "--out", out,
-                   "--ckpt", prefs.ckpt_path, "--scale", str(prefs.scale),
-                   "--out-w", str(orig["w"]), "--out-h", str(orig["h"])]
-            env = dict(os.environ)
-            env["NEURAL_UPSCALE_REPO"] = prefs.repo_path or ""
-            env["NEURAL_UPSCALE_CONTENT"] = os.path.join(prefs.repo_path, "src") if prefs.repo_path else ""
-            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-            if r.returncode != 0:
-                self.report({'ERROR'}, (r.stderr or "upscale failed")[-300:])
-                return {'CANCELLED'}
-
-            img = bpy.data.images.load(out, check_existing=False)
+            if onnx_available():
+                # in-process: no venv, no torch, no subprocess
+                upscale_exr_onnx(context, src, out,
+                                 os.path.join(addon_dir(), "upscaler.onnx"),
+                                 orig["w"], orig["h"])
+                img = bpy.data.images.get("NeuralUpscale")
+                if img is None:
+                    self.report({'ERROR'}, "ONNX upscale produced no image")
+                    return {'CANCELLED'}
+            else:
+                script = os.path.join(addon_dir(), "upscale_frame.py")
+                cmd = [py, script, "--exr", src, "--out", out,
+                       "--ckpt", prefs.ckpt_path, "--scale", str(prefs.scale),
+                       "--out-w", str(orig["w"]), "--out-h", str(orig["h"])]
+                env = dict(os.environ)
+                env["NEURAL_UPSCALE_REPO"] = prefs.repo_path or ""
+                env["NEURAL_UPSCALE_CONTENT"] = os.path.join(prefs.repo_path, "src") if prefs.repo_path else ""
+                r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                if r.returncode != 0:
+                    self.report({'ERROR'}, (r.stderr or "upscale failed")[-300:])
+                    return {'CANCELLED'}
+                img = bpy.data.images.load(out, check_existing=False)
             img.name = "NeuralUpscale"
             outdir = bpy.path.abspath(prefs.out_dir)
             os.makedirs(outdir, exist_ok=True)
@@ -150,6 +161,100 @@ class NU_OT_render(Operator):
 
 
 
+
+
+def onnx_available():
+    """True when the bundled onnxruntime wheel can import in this Blender."""
+    ort_dir = os.path.join(addon_dir(), "_ort")
+    model = os.path.join(addon_dir(), "upscaler.onnx")
+    if not (os.path.isdir(ort_dir) and os.path.exists(model)):
+        return False
+    try:
+        here = addon_dir()
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        if ort_dir not in sys.path:
+            sys.path.insert(0, ort_dir)
+        import onnxruntime  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _read_exr(path):
+    """Multilayer EXR -> dict of pass arrays.
+
+    Blender writes one part per pass: Image as RGBA, Depth.V as a single
+    float channel, Normal.X/Y/Z, DiffuseColor as RGBA, Vector.X/Y.
+    """
+    import OpenEXR
+    import numpy as np
+
+    f = OpenEXR.File(path)
+    out = {}
+    for part in f.parts:
+        names = list(part.channels.keys())
+        if not names:
+            continue
+        first = names[0]
+        if first.startswith("Image"):
+            out["image"] = np.array(part.channels[first].pixels,
+                                    dtype=np.float32)[..., :3]
+        elif first.startswith("Depth"):
+            out["depth"] = np.array(part.channels[first].pixels, dtype=np.float32)
+        elif first.startswith("Normal"):
+            out["normal"] = np.stack(
+                [np.array(part.channels[f"Normal.{c}"].pixels, dtype=np.float32)
+                 for c in "XYZ"], axis=-1)
+        elif first.startswith("Diffuse"):
+            out["albedo"] = np.array(part.channels[first].pixels,
+                                     dtype=np.float32)[..., :3]
+        elif first.startswith("Vector"):
+            mv = [np.array(part.channels[f"Vector.{c}"].pixels, dtype=np.float32)
+                  for c in ("X", "Y") if f"Vector.{c}" in part.channels]
+            if len(mv) == 2:
+                out["mv"] = np.stack(mv, axis=-1)
+    return out
+
+
+def upscale_exr_onnx(context, exr_path, out_path, model_path, out_w, out_h):
+    """Run the network in-process with onnxruntime; returns (w, h) written."""
+    import numpy as np
+    here = addon_dir()
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    ort_dir = os.path.join(here, "_ort")
+    if ort_dir not in sys.path:
+        sys.path.insert(0, ort_dir)
+    import onnx_upscale as ou
+
+    passes = _read_exr(exr_path)
+    h_img, w_img = passes["image"].shape[:2]
+    cam = context.scene.camera
+    R = np.array(cam.matrix_world.to_3x3(), dtype=np.float32) if cam else np.eye(3, dtype=np.float32)
+
+    x = ou.build_input(
+        passes["image"], passes["depth"], passes["normal"],
+        passes.get("albedo", np.zeros((h_img, w_img, 3), np.float32)),
+        passes.get("mv", np.zeros((h_img, w_img, 2), np.float32)),
+        R,
+    )
+    net = ou.Upscaler(model_path)
+    rgb = net(x)
+
+    # Blender stores image rows bottom-up, numpy top-down: flip or the result
+    # comes out upside down.
+    rgb = np.ascontiguousarray(rgb[::-1])
+    img = bpy.data.images.new("NeuralUpscale", width=rgb.shape[1], height=rgb.shape[0], alpha=False)
+    rgba = np.ones((rgb.shape[0], rgb.shape[1], 4), dtype=np.float32)
+    rgba[..., :3] = rgb
+    img.pixels.foreach_set(rgba.ravel())
+    if (rgb.shape[1], rgb.shape[0]) != (out_w, out_h):
+        img.scale(out_w, out_h)
+    img.filepath_raw = out_path
+    img.file_format = 'PNG'
+    img.save()
+    return img.size[0], img.size[1]
 
 def _render_and_upscale(context, frame):
     """Render one frame at reduced res with passes, upscale, return PNG path."""

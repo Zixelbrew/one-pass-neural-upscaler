@@ -9,13 +9,11 @@ result. Use it for previews and animation drafts, not for final frames.
 1. **Blender 4.2+** (tested on 5.3).
 2. `Edit > Preferences > Add-ons > Install from Disk` and pick `neural_upscale.zip`.
 3. Enable the checkbox next to **Neural Upscale**.
-4. In the add-on preferences set:
-   - **Checkpoint** — path to `lr_final.pt`
-   - **Python (with torch)** — the `python.exe` from this repo's `.venv`
-   - **Repository folder** — the folder that contains `src/`
+4. Done. The zip carries the model (ONNX) and `onnxruntime`, so there is no
+   venv, no PyTorch and nothing to configure.
 
-The Python and repository paths are needed because the network runs outside
-Blender (Blender's own Python has no PyTorch).
+Optional: the **Find paths automatically** button only matters for the
+fallback path (an external Python with torch), which is no longer required.
 
 ## Use
 
