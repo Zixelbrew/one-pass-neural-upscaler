@@ -10,6 +10,26 @@ one night.
 *Each row: model · bicubic upscale of the same noisy input · ground truth.
 Input is 320×180 at 2 samples/pixel with per-frame sub-pixel jitter.*
 
+## Quickstart
+
+**Blender users** (the intended way):
+
+1. Download `neural_upscale.zip` from [Releases](../../releases) and the
+   checkpoint `pbr_final.pt`.
+2. `Edit > Preferences > Add-ons > Install from Disk` → pick the zip → enable it.
+3. In the add-on preferences set the checkpoint path and the path to this
+   repo's `.venv/Scripts/python.exe`.
+4. `Properties > Render > Neural Upscale` → **Fast Render**.
+
+**Python users**:
+
+```bash
+python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
+.venv/Scripts/python src/eval.py --arch lr --ckpt checkpoints/pbr_final.pt --latency
+```
+
+Both need the checkpoint, which is not in the repo (35 MB, released separately).
+
 > **This is not a DLSS killer.** It will not beat DLSS/FSR/XeSS on quality or
 > speed, and it is not meant to. It is an open, modular brick: a reproducible
 > recipe — data generator, model, losses, metrics — that people with more
@@ -38,7 +58,30 @@ Input is 320×180 at 2 samples/pixel with per-frame sub-pixel jitter.*
   disagreement between consecutive predictions, with a separate term for
   static regions.
 
-## Results
+## Current model (v0.2): trained on real PBR textures
+
+The results below are from the first version, trained on procedural scenes. The
+current release is different in one way that mattered: the dataset.
+
+Procedural materials (noise, voronoi, checker) have no high-frequency detail to
+restore, so the network learned to smooth. The v0.2 dataset renders in **Cycles**
+with **real CC0 PBR textures** from Poly Haven — 40 clips, 512×288, 16 spp,
+diffuse + normal + roughness maps.
+
+On a real user scene (19k triangles, 2303 objects, 20 frames, 1080p):
+
+| | v0.1 | **v0.2** | bicubic |
+|---|---|---|---|
+| PSNR ↑ | 29.95 | **32.11** | 25.52 |
+| SSIM ↑ | 0.927 | **0.948** | 0.853 |
+| LPIPS ↓ | 0.054 | **0.053** | 0.160 |
+| temporal ↓ | 0.0099 | **0.0062** | 0.0051 |
+
+**+2.2 dB over v0.1, +6.6 dB over bicubic.** Same architecture, same parameter
+count — only the data changed. This is the strongest evidence in the repo that
+the bottleneck was the dataset, not the model.
+
+## Results (v0.1, procedural data)
 
 Six held-out clips (never seen in training), 48 frames each, 640×360 output.
 Baseline is bicubic upscaling of the same noisy input — i.e. what you get for
@@ -96,7 +139,27 @@ RTX 3060, FP16, batch 1, CUDA events, 60 iterations after warmup:
 **Not real time at 1080p on this GPU** — 7 fps. Most of the time is spent at
 full resolution, where the model is memory-bound rather than compute-bound.
 
-## Quick start
+## Blender add-on
+
+`blender_addon/` — a panel in `Properties > Render` with two buttons: one frame,
+or the whole animation. It renders at half resolution with 2 samples, grabs the
+G-buffer passes, runs the network and writes the upscaled PNG.
+
+Measured on a Minecraft-style scene (2303 objects, 1080p):
+
+| | time |
+|---|---|
+| full render, 64 spp | 15.0 s |
+| add-on path, 2 spp + network | **4.6 s** |
+
+Install: see [blender_addon/README.md](blender_addon/README.md). The add-on needs
+Python with PyTorch, so it calls this repo's `.venv` — Blender's own Python has
+no torch.
+
+## Reproducing the pipeline
+
+Everything below rebuilds the model from scratch. You do not need it to use the
+add-on.
 
 ```bash
 # 1. environment (Python 3.12)
@@ -117,18 +180,9 @@ python src/eval.py --ckpt checkpoints/run_last.pt --latency
 python src/make_video.py checkpoints/run_last.pt
 ```
 
-Two checkpoints are included:
-
-- `checkpoints/run2_last.pt` — 30,000 steps, simple scenes only (the original run)
-- `checkpoints/ft_last.pt` — +15,000 fine-tuning steps on simple+complex mix
-  (**this is the one the numbers above come from**)
-
-```bash
-sha256sum checkpoints/ft_last.pt
-# dfd17a3aaf01deba171c94f7cf3e4a1a37a43f8806723d638589c426eaa1ab9a
-```
-
-On Windows, `run_gen.bat` and `run_train.bat` do steps 2 and 3 on double-click.
+The current model is `checkpoints/pbr_final.pt` (2.9M parameters, LR path, no ξ,
+trained on the Cycles/PBR dataset).
+Other checkpoints are ablations kept for the write-ups below.
 
 ## Repository layout
 
