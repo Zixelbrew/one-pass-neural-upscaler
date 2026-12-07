@@ -38,25 +38,35 @@ Both need the checkpoint, which is not in the repo (35 MB, released separately).
 ## What it does
 
 ```
-  noisy LR frame (320x180, 2 spp, per-frame jitter)
+  noisy LR frame (half resolution, 2 spp, per-frame jitter)
   + depth + view-normals + albedo + motion vectors
                     │
                     ▼
-        [ 15-channel input ] ──► conditioned U-Net (2.15M params) ──► clean 640x360
-                    ▲                        │
-          shared latent ξ (FiLM)             └─ residual over bicubic
+        [ 15-channel input ] ──► U-Net (2.9M params) ──► clean 2x frame
+                                             │
+                                             └─ residual over bicubic
 ```
 
 - **One pass.** No diffusion, no iteration: latency is flat and predictable.
 - **Deterministic.** Same input → bit-identical output.
-- **ξ-conditioned.** A global latent built from a coarse view of the frame
-  modulates every feature level through FiLM, so per-pixel decisions are made
-  in the context of the whole image instead of independently. This is the idea
-  borrowed from Jeveration-style parallel decisions, applied to restoration
-  rather than generation.
+- **Runs in low resolution.** The network processes the LR frame and upsamples
+  once at the end with `pixel_shuffle`. That is 55 ms at 1080p and 467 MB of
+  VRAM on an RTX 3060, against 310 ms and 8.9 GB for the same model working at
+  full resolution.
 - **Temporally stable by loss**, not by recurrence: training penalises warped
   disagreement between consecutive predictions, with a separate term for
   static regions.
+
+### About the shared latent
+
+The project started with a different bet: that a small global latent ξ, taken
+from a coarse view of the frame and injected through FiLM, would help per-pixel
+decisions. **It did not.** Four ablations (HR denoising, tiling, LR path, EMA)
+all came out within noise of the model without it, and on the real scene the
+no-ξ model was 0.58 dB better. The final model does not use ξ; the code is kept
+because the idea may still pay off for frame generation or render budgeting,
+where a global signal is the right shape of information. Details in
+[the negative-results section](#the-shared-latent-does-not-help-four-negative-results).
 
 ## Current model (v0.3): longer training on the PBR set, and what it revealed
 
@@ -196,7 +206,7 @@ python src/eval.py --ckpt checkpoints/run_last.pt --latency
 python src/make_video.py checkpoints/run_last.pt
 ```
 
-The current model is `checkpoints/pbr_final.pt` (2.9M parameters, LR path, no ξ,
+The current model is `checkpoints/v03_final.pt` (2.9M parameters, LR path, no ξ,
 trained on the Cycles/PBR dataset).
 Other checkpoints are ablations kept for the write-ups below.
 
