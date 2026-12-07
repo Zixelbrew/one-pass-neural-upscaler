@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--crop", type=int, default=128, help="LR pixels; GT is 2x this")
     ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--reset-lr", action="store_true",
+                    help="restart the LR schedule (fine-tuning from a finished run)")
     ap.add_argument("--w-lpips", type=float, default=0.1)
     ap.add_argument("--w-temp", type=float, default=0.5)
     ap.add_argument("--w-xi", type=float, default=0.02)
@@ -92,6 +94,7 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: 0.5 * (1 + math.cos(math.pi * min(1.0, s / args.steps))))
     scaler = torch.amp.GradScaler("cuda")
+    not_finite = 0
 
     import lpips
     lpips_fn = lpips.LPIPS(net="alex", verbose=False).to(dev).eval()
@@ -104,9 +107,18 @@ def main():
         net.load_state_dict(ck["net"])
         opt.load_state_dict(ck["opt"])
         scaler.load_state_dict(ck["scaler"])
-        if "sched" in ck:
-            sched.load_state_dict(ck["sched"])
+        if "sched" in ck and not getattr(args, "reset_lr", False):
+            try:
+                sched.load_state_dict(ck["sched"])
+            except (KeyError, ValueError):
+                print("sched state incompatible, starting a fresh schedule")
         step = ck["step"]
+        if getattr(args, "reset_lr", False):
+            for g in opt.param_groups:
+                g["lr"] = args.lr
+            sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+                opt, T_max=max(1, args.steps - step), eta_min=args.lr * 0.05)
+            print("lr schedule reset to", args.lr)
         print("resumed from", args.resume, "step", step)
 
     def save(path, step):
@@ -161,10 +173,30 @@ def main():
             xi_cons = torch.zeros((), device=dev)
         loss = (l1 + lp + args.w_temp * (temporal + 0.5 * flicker) + args.w_xi * xi_cons)
 
+        if not torch.isfinite(loss):
+            not_finite += 1
+            print(f"skip non-finite at {step} ({not_finite} total)", flush=True)
+            opt.zero_grad(set_to_none=True)
+            # GradScaler halves its scale on every inf and never recovers on its
+            # own: once it bottoms out the gradients underflow to zero and the
+            # weights silently stop moving. Reset it instead.
+            if scaler.get_scale() < 1e-2:
+                print(f"scaler collapsed at {step} (scale={scaler.get_scale():.2e}), "
+                      f"resetting to 65536", flush=True)
+                scaler = torch.amp.GradScaler(dev)
+            continue
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
-        torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+        gnorm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+        if not torch.isfinite(gnorm):
+            # the forward pass was clean but the backward overflowed: skip this
+            # batch before it can poison the weights
+            not_finite += 1
+            print(f"skip inf-grad at {step} (gnorm={float(gnorm):.3e})", flush=True)
+            opt.zero_grad(set_to_none=True)
+            scaler.update()
+            continue
         scaler.step(opt)
         scaler.update()
         sched.step()
