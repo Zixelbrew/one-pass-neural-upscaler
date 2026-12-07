@@ -195,33 +195,120 @@ class NU_OT_render_animation(Operator):
     bl_options = {'REGISTER'}
 
     def execute(self, context):
+        # the panel button calls execute; route it through the modal path so
+        # Esc can cancel the run
+        return self.invoke(context, None)
+
+    def invoke(self, context, event):
         prefs = context.preferences.addons[__name__].preferences
+        if not find_python():
+            self.report({'ERROR'}, "Python with torch not found - set it in the panel")
+            return {'CANCELLED'}
         sc = context.scene
-        outdir = bpy.path.abspath(prefs.out_dir)
-        os.makedirs(outdir, exist_ok=True)
-        orig = dict(w=sc.render.resolution_x, h=sc.render.resolution_y,
-                    pct=sc.render.resolution_percentage)
-        f0, f1 = sc.frame_start, sc.frame_end
-        total = f1 - f0 + 1
+        self.prefs = prefs
+        self.frames = list(range(sc.frame_start, sc.frame_end + 1))
+        if not self.frames:
+            return {'CANCELLED'}
+        self.i = 0
+        self.outdir = bpy.path.abspath(prefs.out_dir)
+        os.makedirs(self.outdir, exist_ok=True)
+        self.orig = dict(w=sc.render.resolution_x, h=sc.render.resolution_y,
+                         pct=sc.render.resolution_percentage)
+        sc.render.resolution_percentage = 100
+        self.done_count = 0
+        self._timer = context.window_manager.event_timer_add(0.3, window=context.window)
+        context.window_manager.modal_handler_add(self)
+        self._start_frame(context)
+        return {'RUNNING_MODAL'}
+
+    def _start_frame(self, context):
+        sc = context.scene
+        sc.render.resolution_x = max(64, self.orig["w"] // self.prefs.scale)
+        sc.render.resolution_y = max(64, self.orig["h"] // self.prefs.scale)
+        f = self.frames[self.i]
+        sc.frame_set(f)
+        vl = sc.view_layers[0]
+        vl.use_pass_z = True
+        vl.use_pass_normal = True
+        vl.use_pass_diffuse_color = True
+        self.tmp = tempfile.mkdtemp(prefix="neural_upscale_")
+        make_compositor(sc, PASSES, self.tmp + os.sep, "frame")
+        self._cb = self._make_callback(f)
+        bpy.app.handlers.render_complete.append(self._cb)
+        self.report({'INFO'}, f"frame {f} ({self.i + 1}/{len(self.frames)})")
+        bpy.ops.render.render("INVOKE_DEFAULT", write_still=False)
+
+    def _make_callback(self, frame):
+        def cb(scene, *args):
+            try:
+                bpy.app.handlers.render_complete.remove(cb)
+            except ValueError:
+                pass
+            self._after_render(frame)
+        return cb
+
+    def _after_render(self, frame):
+        """Runs in the main thread when the frame finishes: upscale it, advance."""
+        context = bpy.context
         try:
-            sc.render.resolution_percentage = 100
-            for i, f in enumerate(range(f0, f1 + 1), 1):
-                png = _render_and_upscale(context, f)
-                dst = os.path.join(outdir, f"frame_{f:04d}.png")
-                bpy.data.images.load(png, check_existing=False)
-                os.replace(png, dst) if False else None
-                import shutil
-                shutil.copy2(png, dst)
-                self.report({'INFO'}, f"{i}/{total} frame {f}")
-                print(f"NU anim {i}/{total} -> {dst}", flush=True)
+            sc = context.scene
+            src = os.path.join(self.tmp, "frame.exr")
+            if not os.path.exists(src):
+                print(f"NU: no EXR for frame {frame}", flush=True)
+            else:
+                out = os.path.join(self.tmp, f"up_{frame:04d}.png")
+                env = dict(os.environ)
+                env["NEURAL_UPSCALE_REPO"] = self.prefs.repo_path or ""
+                env["NEURAL_UPSCALE_CONTENT"] = (os.path.join(self.prefs.repo_path, "src")
+                                                 if self.prefs.repo_path else "")
+                cmd = [find_python(), os.path.join(addon_dir(), "upscale_frame.py"),
+                       "--exr", src, "--out", out, "--ckpt", self.prefs.ckpt_path,
+                       "--scale", str(self.prefs.scale)]
+                r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                if r.returncode == 0 and os.path.exists(out):
+                    import shutil
+                    shutil.copy2(out, os.path.join(self.outdir, f"frame_{frame:04d}.png"))
+                    self.done_count += 1
+                    print(f"NU anim {self.done_count}/{len(self.frames)} -> frame_{frame:04d}.png",
+                          flush=True)
+                else:
+                    print("NU: upscale failed", (r.stderr or "")[-300:], flush=True)
+            sc.render.resolution_x = self.orig["w"]
+            sc.render.resolution_y = self.orig["h"]
         finally:
-            sc.render.resolution_x = orig["w"]
-            sc.render.resolution_y = orig["h"]
-            sc.render.resolution_percentage = orig["pct"]
-        if prefs.make_video and total > 0:
-            self._encode(outdir, prefs.fps)
-        self.report({'INFO'}, f"done: {total} frames in {outdir}")
-        return {'FINISHED'}
+            self.i += 1
+            if self.i < len(self.frames):
+                self._start_frame(context)
+            else:
+                self._finish(context)
+
+    def _finish(self, context):
+        context.scene.render.resolution_percentage = self.orig["pct"]
+        if self.prefs.make_video and self.done_count:
+            self._encode(self.outdir, self.prefs.fps)
+        self.report({'INFO'}, f"done: {self.done_count} frames in {self.outdir}")
+
+    def modal(self, context, event):
+        if event.type == 'ESC' or not self.frames:
+            self._abort(context)
+            return {'CANCELLED'}
+        return {'PASS_THROUGH'}
+
+    def _abort(self, context):
+        try:
+            bpy.app.handlers.render_complete.remove(self._cb)
+        except Exception:
+            pass
+        try:
+            context.window_manager.event_timer_remove(self._timer)
+        except Exception:
+            pass
+        sc = context.scene
+        sc.render.resolution_x = self.orig["w"]
+        sc.render.resolution_y = self.orig["h"]
+        sc.render.resolution_percentage = self.orig["pct"]
+        self.report({'WARNING'}, f"stopped after {self.done_count} frames")
+
 
     def _encode(self, outdir, fps):
         """Encode the PNG frames into an MP4 with the venv's imageio-ffmpeg."""
