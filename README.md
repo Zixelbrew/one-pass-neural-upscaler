@@ -190,6 +190,41 @@ and training diverges. The pipeline applies `1 - exp(-x)` at load time.
   generator).
 - **In-distribution evaluation only** — no cross-domain test was run.
 
+
+## The shared latent does not help: four negative results
+
+The project started from the idea that a compact "shared state" xi - 64 numbers
+encoding the whole frame - could coordinate per-pixel decisions the way Jeveration
+does for generation. Four experiments later, it does not.
+
+| where it was tested | what was tried | outcome |
+|---|---|---|
+| HR denoiser | xi + FiLM vs none | 37.62 vs 37.68 PSNR - no gain |
+| tile seams | one shared xi for all tiles | seams unchanged, PSNR -0.4 dB |
+| LR upscaler | xi vs none, 30k steps each | 31.52 vs 31.51 - no gain |
+| temporal EMA xi | state carried across frames, 12k steps | temporal 0.0097 (best) but LPIPS 0.0699 (worst) |
+
+Full evaluation on the 20-frame Minecraft benchmark (a scene the model never saw):
+
+| model | PSNR | SSIM | LPIPS | temporal | flicker |
+|---|---|---|---|---|---|
+| with xi | 29.37 | 0.9147 | 0.0546 | 0.0103 | 0.0043 |
+| **without xi** | **29.95** | **0.9268** | **0.0543** | 0.0099 | 0.0041 |
+| temporal EMA | 29.52 | 0.9162 | 0.0699 | **0.0097** | 0.0042 |
+| bicubic | 24.92 | 0.8351 | 0.1588 | **0.0094** | **0.0038** |
+
+**The final model is the one without the shared latent.** It is smaller
+(2.9M vs 3.05M parameters), better on the real scene by 0.58 dB, and simpler.
+
+Why the idea failed here: in generation there are many valid answers and they
+must be coordinated - that is what the shared state is for. In restoration there
+is one answer, the loss pins every pixel to it, and nothing needs coordinating.
+The EMA variant did reduce temporal error slightly, but at the cost of accuracy:
+stability bought with blur is not stability.
+
+The mechanism stays in the codebase (`--no-xi` disables it) for the settings
+where it may still matter: adversarial upscaling, frame generation, and stereo.
+
 ## Ablation: does the shared latent ξ actually help?
 
 We trained the same architecture with the shared latent **removed** (no ξ encoder,

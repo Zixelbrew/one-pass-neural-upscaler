@@ -57,6 +57,8 @@ def main():
     ap.add_argument("--no-xi", action="store_true")
     ap.add_argument("--clip-range", default="")
     ap.add_argument("--tag", default="lr")
+    ap.add_argument("--ema", type=float, default=0.0, help="temporal EMA on the shared latent; 0 disables")
+    ap.add_argument("--ema-warm", type=int, default=500, help="steps before EMA is applied")
     ap.add_argument("--cached", action="store_true", help="read prep_lr_cache instead of preprocessing")
     ap.add_argument("--cache-dir", default=os.path.join(REPO, "data", "lr_cache"))
     args = ap.parse_args()
@@ -112,6 +114,7 @@ def main():
                         scaler=scaler.state_dict(), sched=sched.state_dict(),
                         step=step), path)
 
+    xi_prev = None
     it = iter(tl)
     t0 = time.time()
     running = None
@@ -129,7 +132,11 @@ def main():
         valid = b["valid"].to(dev, non_blocking=True)
 
         with torch.autocast("cuda", dtype=torch.float16):
-            pred, xi = net(x)
+            if args.ema > 0 and step >= args.ema_warm and xi_prev is not None:
+                xi_t = args.ema * xi_prev.float() + (1.0 - args.ema) * net.compute_xi(x).float()
+                pred, xi = net(x, xi_t.to(x.dtype))
+            else:
+                pred, xi = net(x)
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
             predp, xi_prev = net(xp)
 

@@ -56,14 +56,16 @@ class NetLR(nn.Module):
         if self.use_xi and xi is None:
             xi = self.compute_xi(x)
 
-        def f(mod, h):
-            return mod(h, xi) if self.use_xi else h
+        def film(mod_name, h):
+            if not self.use_xi:
+                return h
+            return getattr(self, mod_name)(h, xi)
 
-        e0 = f(self.f0, self.e0(x))
-        e1 = f(self.f1, self.e1(F.avg_pool2d(e0, 2)))
-        e2 = f(self.f2, self.e2(F.avg_pool2d(e1, 2)))
-        e3 = f(self.f3, self.e3(F.avg_pool2d(e2, 2)))
-        m = f(self.fm, self.mid(e3))
+        e0 = film("f0", self.e0(x))
+        e1 = film("f1", self.e1(F.avg_pool2d(e0, 2)))
+        e2 = film("f2", self.e2(F.avg_pool2d(e1, 2)))
+        e3 = film("f3", self.e3(F.avg_pool2d(e2, 2)))
+        m = film("fm", self.mid(e3))
 
         d3 = self.d3(torch.cat([F.interpolate(m, size=e3.shape[-2:], mode="nearest"), e3], 1))
         d2 = self.d2(torch.cat([F.interpolate(d3, size=e2.shape[-2:], mode="nearest"), e2], 1))
