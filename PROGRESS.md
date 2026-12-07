@@ -232,3 +232,27 @@ Temporal EMA (xi_t = 0.85*xi_{t-1} + 0.15*enc, sequence dataset, seq=3, 12k):
 - model_lr.py при use_xi=False падал: f0 не создаётся, но код к нему обращался.
   Фикс: film() через getattr с проверкой use_xi.
 - train_ema.py не пишет валидацию в лог — оценивать только через eval.py.
+
+## v0.2: PBR dataset, +2.2 dB
+
+The procedural dataset was the bottleneck. Replaced it with 40 Cycles clips
+using real CC0 PBR textures (Poly Haven): 512x288, 16 spp, diffuse/normal/
+roughness maps, 5 GB, ~26 s per clip on the GPU.
+
+Result on the user scene (20 frames, 1080p): 32.11 dB vs 29.95 before, bicubic
+25.52. Same architecture and parameter count - only the data changed.
+
+Three things that cost time:
+
+1. **Cycles defaults to CPU.** The first 11 clips rendered at 6 min each with
+   the GPU at 1%. `sc.cycles.device = "GPU"` plus CUDA device enumeration
+   brought that to 26 s.
+2. **The LR schedule from a resumed checkpoint is dead.** `--resume` restores
+   the cosine schedule at last_epoch=30000, so lr became 5e-11 and the model
+   stopped learning while loss printed as nan. Added `--reset-lr`.
+3. **GradScaler collapses and never recovers.** After enough non-finite
+   batches it drops to the minimum scale, gradients come out as zero, and the
+   weights stop changing - silently. Three checkpoints (s32000..s34500) are
+   byte-identical in effect, all at 27.08 dB. Kept the best one (s31000, 32.59)
+   as pbr_final.pt. The guard that skips non-finite batches helps but does not
+   reset the scaler; that is the next fix.
