@@ -31,3 +31,7 @@ _anr/
 
 # user-provided scenes, never committed
 scenes/
+
+_tools/
+
+samples/_bench_*.png
