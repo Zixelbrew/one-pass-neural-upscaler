@@ -218,10 +218,27 @@ class NU_OT_render_animation(Operator):
             sc.render.resolution_x = orig["w"]
             sc.render.resolution_y = orig["h"]
             sc.render.resolution_percentage = orig["pct"]
+        if prefs.make_video and total > 0:
+            self._encode(outdir, prefs.fps)
         self.report({'INFO'}, f"done: {total} frames in {outdir}")
         return {'FINISHED'}
 
-
+    def _encode(self, outdir, fps):
+        """Encode the PNG frames into an MP4 with the venv's imageio-ffmpeg."""
+        import glob
+        import subprocess
+        frames = sorted(glob.glob(os.path.join(outdir, "frame_*.png")))
+        if not frames:
+            return
+        py = find_python()
+        if not py:
+            print("NU: no python with imageio-ffmpeg, skipping video")
+            return
+        script = os.path.join(addon_dir(), "make_video.py")
+        dst = os.path.join(outdir, "preview.mp4").replace("\\", "/")
+        r = subprocess.run([py, script, outdir.replace("\\", "/"), str(fps), dst],
+                           capture_output=True, text=True)
+        print("NU video:", (r.stdout or r.stderr or "")[-300:].strip())
 
 
 def _autodetect():
@@ -276,6 +293,9 @@ class NU_PT_panel(Panel):
         col.separator()
         col.operator("neural_upscale.render_animation", icon='RENDER_ANIMATION')
         col.prop(prefs, "out_dir")
+        row = col.row(align=True)
+        row.prop(prefs, "make_video")
+        row.prop(prefs, "fps")
         box = layout.box()
         box.label(text="Paths", icon='FILEBROWSER')
         box.operator("neural_upscale.autodetect", icon='VIEWZOOM')
@@ -301,6 +321,9 @@ class NU_Preferences(bpy.types.AddonPreferences):
                                description="Folder with src/model_lr.py")
     out_dir: StringProperty(name="Output folder", default="//neural_upscale/",
                             subtype='DIR_PATH')
+    make_video: BoolProperty(name="Also write an MP4", default=False,
+                             description="Encode the frames into a video when done")
+    fps: IntProperty(name="Video FPS", default=24, min=1, max=120)
 
     def draw(self, context):
         self.layout.prop(self, "ckpt_path")

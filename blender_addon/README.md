@@ -26,7 +26,10 @@ Blender (Blender's own Python has no PyTorch).
 | **Fast Render** | one frame: half res, 2 samples, upscale, show result |
 | **Upscale Animation** | every frame of the range into the output folder |
 
-Settings: upscale factor (fixed at 2x), samples (default 2), output folder.
+Settings: upscale factor (fixed at 2x), samples (default 2), output folder,
+and **Also write an MP4** - encodes the frames into `preview.mp4` when the
+range finishes. Frames are always written as PNG, because that is what you
+want for compositing; the video is a convenience.
 
 ## What it needs from the scene
 
