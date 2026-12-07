@@ -122,7 +122,8 @@ class NU_OT_render(Operator):
             out = os.path.join(tmp, "upscaled.png")
             script = os.path.join(addon_dir(), "upscale_frame.py")
             cmd = [py, script, "--exr", src, "--out", out,
-                   "--ckpt", prefs.ckpt_path, "--scale", str(prefs.scale)]
+                   "--ckpt", prefs.ckpt_path, "--scale", str(prefs.scale),
+                   "--out-w", str(orig["w"]), "--out-h", str(orig["h"])]
             env = dict(os.environ)
             env["NEURAL_UPSCALE_REPO"] = prefs.repo_path or ""
             env["NEURAL_UPSCALE_CONTENT"] = os.path.join(prefs.repo_path, "src") if prefs.repo_path else ""
@@ -133,7 +134,12 @@ class NU_OT_render(Operator):
 
             img = bpy.data.images.load(out, check_existing=False)
             img.name = "NeuralUpscale"
-            self.report({'INFO'}, f"upscaled to {img.size[0]}x{img.size[1]}")
+            outdir = bpy.path.abspath(prefs.out_dir)
+            os.makedirs(outdir, exist_ok=True)
+            dst = os.path.join(outdir, f"frame_{sc.frame_current:04d}.png")
+            import shutil
+            shutil.copy2(out, dst)
+            self.report({'INFO'}, f"upscaled to {img.size[0]}x{img.size[1]} -> {dst}")
         finally:
             sc.render.resolution_x = orig["w"]
             sc.render.resolution_y = orig["h"]
@@ -155,8 +161,8 @@ def _render_and_upscale(context, frame):
     tmp = tempfile.mkdtemp(prefix="neural_upscale_")
     # full target size, then render at 1/scale of it
     full_w, full_h = sc.render.resolution_x, sc.render.resolution_y
-    sc.render.resolution_x = max(64, full_w // prefs.scale)
-    sc.render.resolution_y = max(64, full_h // prefs.scale)
+    sc.render.resolution_x = max(64, int(full_w * prefs.res_pct / 100))
+    sc.render.resolution_y = max(64, int(full_h * prefs.res_pct / 100))
 
     sc.frame_set(frame)
     vl = sc.view_layers[0]
@@ -223,8 +229,8 @@ class NU_OT_render_animation(Operator):
 
     def _start_frame(self, context):
         sc = context.scene
-        sc.render.resolution_x = max(64, self.orig["w"] // self.prefs.scale)
-        sc.render.resolution_y = max(64, self.orig["h"] // self.prefs.scale)
+        sc.render.resolution_x = max(64, int(self.orig["w"] * self.prefs.res_pct / 100))
+        sc.render.resolution_y = max(64, int(self.orig["h"] * self.prefs.res_pct / 100))
         f = self.frames[self.i]
         sc.frame_set(f)
         vl = sc.view_layers[0]
@@ -263,7 +269,8 @@ class NU_OT_render_animation(Operator):
                                                  if self.prefs.repo_path else "")
                 cmd = [find_python(), os.path.join(addon_dir(), "upscale_frame.py"),
                        "--exr", src, "--out", out, "--ckpt", self.prefs.ckpt_path,
-                       "--scale", str(self.prefs.scale)]
+                       "--scale", str(self.prefs.scale),
+                       "--out-w", str(self.orig["w"]), "--out-h", str(self.orig["h"])]
                 r = subprocess.run(cmd, capture_output=True, text=True, env=env)
                 if r.returncode == 0 and os.path.exists(out):
                     import shutil
@@ -375,7 +382,7 @@ class NU_PT_panel(Panel):
         prefs = context.preferences.addons[__name__].preferences
         col = layout.column(align=True)
         col.operator("neural_upscale.render", icon='RENDER_STILL')
-        col.prop(prefs, "scale")
+        col.prop(prefs, "res_pct")
         col.prop(prefs, "samples")
         col.separator()
         col.operator("neural_upscale.render_animation", icon='RENDER_ANIMATION')
@@ -398,6 +405,10 @@ class NU_Preferences(bpy.types.AddonPreferences):
 
     scale: IntProperty(name="Upscale", default=2, min=2, max=2,
                        description="Network is trained for 2x")
+    res_pct: IntProperty(name="Render resolution %", default=50, min=25, max=50,
+                         description="Render at this share of the output size, "
+                                     "then upscale back. 50% is native 2x; lower "
+                                     "is faster and blurrier")
     samples: IntProperty(name="Samples", default=2, min=1, max=64)
     ckpt_path: StringProperty(name="Checkpoint", default="//lr_final.pt",
                               subtype='FILE_PATH')

@@ -55,6 +55,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--scale", type=int, default=2)
+    ap.add_argument("--out-w", type=int, default=0,
+                    help="resize the result to this width (0 = keep)")
+    ap.add_argument("--out-h", type=int, default=0)
     args = ap.parse_args()
 
     d = read_exr(args.exr)
@@ -93,7 +96,10 @@ def main():
         pred, _ = net(x.to(dev).half())
     pred = pred.float()[0].clamp(0, 1).cpu().numpy().transpose(1, 2, 0)
 
-    Image.fromarray((pred * 255 + 0.5).astype(np.uint8)).save(args.out)
+    img = Image.fromarray((pred * 255 + 0.5).astype(np.uint8))
+    if args.out_w and args.out_h and img.size != (args.out_w, args.out_h):
+        img = img.resize((args.out_w, args.out_h), Image.LANCZOS)
+    img.save(args.out)
     print("wrote", args.out, pred.shape)
 
 
