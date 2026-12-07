@@ -15,7 +15,7 @@ Input is 320×180 at 2 samples/pixel with per-frame sub-pixel jitter.*
 **Blender users** (the intended way):
 
 1. Download `neural_upscale.zip` from [Releases](../../releases) and the
-   checkpoint `pbr_final.pt`.
+   checkpoint `v03_final.pt`.
 2. `Edit > Preferences > Add-ons > Install from Disk` → pick the zip → enable it.
 3. In the add-on preferences set the checkpoint path and the path to this
    repo's `.venv/Scripts/python.exe`.
@@ -25,7 +25,7 @@ Input is 320×180 at 2 samples/pixel with per-frame sub-pixel jitter.*
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
-.venv/Scripts/python src/eval.py --arch lr --ckpt checkpoints/pbr_final.pt --latency
+.venv/Scripts/python src/eval.py --arch lr --ckpt checkpoints/v03_final.pt --latency
 ```
 
 Both need the checkpoint, which is not in the repo (35 MB, released separately).
@@ -58,10 +58,26 @@ Both need the checkpoint, which is not in the repo (35 MB, released separately).
   disagreement between consecutive predictions, with a separate term for
   static regions.
 
-## Current model (v0.2): trained on real PBR textures
+## Current model (v0.3): longer training on the PBR set, and what it revealed
 
-The results below are from the first version, trained on procedural scenes. The
-current release is different in one way that mattered: the dataset.
+v0.3 is v0.2 trained 14,000 steps longer. The interesting part is not the
+number, it is the split:
+
+| | v0.2 | **v0.3** |
+|---|---|---|
+| PBR validation | 32.59 | **33.64** |
+| Minecraft-style scene (independent) | 32.11 | 32.14 |
+
+**+1.0 dB where the model is trained, +0.03 dB where it is not.** The model
+learned the Poly Haven collection, not how to restore detail in general. That
+is overfitting to the domain, and a single same-domain validation would have
+hidden it.
+
+Both versions are released. v0.3 is the better default for typical Blender
+scenes, which use PBR textures. v0.2 is safer for stylised or low-poly art.
+
+Everything below describes the v0.2 dataset change, which is what produced the
+original jump from 29.95 to 32.11.
 
 Procedural materials (noise, voronoi, checker) have no high-frequency detail to
 restore, so the network learned to smooth. The v0.2 dataset renders in **Cycles**
