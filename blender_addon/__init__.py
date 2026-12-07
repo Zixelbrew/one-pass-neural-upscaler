@@ -222,6 +222,44 @@ class NU_OT_render_animation(Operator):
         return {'FINISHED'}
 
 
+
+
+def _autodetect():
+    """Look for this repo next to the user's home or in common spots."""
+    import glob
+    cands = [os.path.expanduser("~/neuro-render"), os.path.expanduser("~")]
+    cands += glob.glob("C:/Users/*/neuro-render") + glob.glob("D:/*/neuro-render")
+    for c in cands:
+        c = os.path.normpath(c)
+        py = os.path.join(c, ".venv", "Scripts", "python.exe")
+        if not os.path.exists(py):
+            continue
+        for ck in ("v03_final.pt", "pbr_final.pt", "lr_final.pt"):
+            path = os.path.join(c, "checkpoints", ck)
+            if os.path.exists(path):
+                return c.replace("\\", "/"), py.replace("\\", "/"), path.replace("\\", "/")
+    return None
+
+
+class NU_OT_autodetect(Operator):
+    """Fill the paths by looking for the repository automatically"""
+    bl_idname = "neural_upscale.autodetect"
+    bl_label = "Find paths automatically"
+
+    def execute(self, context):
+        prefs = context.preferences.addons[__name__].preferences
+        found = _autodetect()
+        if not found:
+            self.report({'ERROR'}, "Repository not found - set the paths by hand")
+            return {'CANCELLED'}
+        repo, py, ck = found
+        prefs.repo_path = repo
+        prefs.python_path = py
+        prefs.ckpt_path = ck
+        self.report({'INFO'}, f"found {repo}")
+        return {'FINISHED'}
+
+
 class NU_PT_panel(Panel):
     bl_label = "Neural Upscale"
     bl_space_type = 'PROPERTIES'
@@ -240,6 +278,7 @@ class NU_PT_panel(Panel):
         col.prop(prefs, "out_dir")
         box = layout.box()
         box.label(text="Paths", icon='FILEBROWSER')
+        box.operator("neural_upscale.autodetect", icon='VIEWZOOM')
         box.prop(prefs, "ckpt_path")
         box.prop(prefs, "python_path")
         box.prop(prefs, "repo_path")
@@ -268,7 +307,8 @@ class NU_Preferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "python_path")
 
 
-CLASSES = (NU_OT_render, NU_OT_render_animation, NU_PT_panel, NU_Preferences)
+CLASSES = (NU_OT_render, NU_OT_render_animation, NU_OT_autodetect,
+           NU_PT_panel, NU_Preferences)
 
 
 def register():
