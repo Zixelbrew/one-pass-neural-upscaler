@@ -256,3 +256,26 @@ Three things that cost time:
    byte-identical in effect, all at 27.08 dB. Kept the best one (s31000, 32.59)
    as pbr_final.pt. The guard that skips non-finite batches helps but does not
    reset the scaler; that is the next fix.
+
+## v0.5 attempt: adversarial fine-tuning on PBR - a fifth negative result
+
+Trained a GAN on top of v03_final for 30,000 steps on the PBR dataset
+(w_adv 0.005, R1 10 every 16 steps, lr D 3e-5). The discriminator survived the
+run: D ended at 0.043, with 802 batches skipped by the new non-finite guard.
+
+| | v03_final | GAN | |
+|---|---|---|---|
+| PBR validation PSNR | **32.68** | 32.23 | -0.45 dB |
+| PBR validation LPIPS | 0.1163 | **0.0996** | -14% (better) |
+| user scene PSNR | **32.14** | 31.31 | -0.83 dB |
+| user scene LPIPS | **0.0559** | 0.0654 | +17% (worse) |
+
+On the domain it trained on the trade is exactly what GAN is for: 0.45 dB of
+accuracy bought 14% of perceptual quality. On the scene it never saw, both
+metrics got worse.
+
+Same shape as the PBR dataset result: the discriminator learned what Poly Haven
+looks like, not what sharpness looks like. A single-texture-collection dataset
+supports one style, and GAN amplifies that style rather than general detail.
+
+Not shipped. v03_final stays the release model.
